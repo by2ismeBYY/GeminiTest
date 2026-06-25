@@ -1,8 +1,7 @@
 import streamlit as st
 import google.generativeai as genai
 import PyPDF2
-import io
-from typing import List, Optional
+import os
 
 # Configure the page
 st.set_page_config(
@@ -16,28 +15,45 @@ with st.sidebar:
     st.title("🔑 Settings")
     api_key = st.text_input("Enter your Gemini API Key", 
                           type="password",
-                          value="AIzaSyCnnOa2DSB6ftK1_n6I0hdPyi1UUXKrRWw")
+                          value=os.getenv("GEMINI_API_KEY", ""))
     
     # File upload
     st.subheader("Document Upload")
-    uploaded_file = st.file_uploader("Upload a PDF file", type="pdf")
+    uploaded_file = st.file_uploader("Upload a PDF file (Max 10MB)", type="pdf")
     
     # Model parameters
     st.subheader("Model Parameters")
     temperature = st.slider("Creativity", 0.0, 1.0, 0.7, 0.1)
     max_tokens = st.slider("Max Response Length", 100, 2000, 500, 100)
 
+# Constants
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+MAX_INPUT_LENGTH = 10000
+
 # Main app
 def extract_text_from_pdf(file) -> str:
-    """Extract text from PDF file"""
+    """Extract text from PDF file with validation"""
     try:
+        # Validate file size
+        if hasattr(file, 'size') and file.size > MAX_FILE_SIZE:
+            st.error(f"File too large. Maximum size is {MAX_FILE_SIZE / (1024*1024):.0f}MB")
+            return ""
+        
+        # Validate PDF file signature (magic bytes)
+        file.seek(0)
+        header = file.read(4)
+        file.seek(0)
+        if header != b'%PDF':
+            st.error("Invalid file format. Please upload a valid PDF file.")
+            return ""
+        
         pdf_reader = PyPDF2.PdfReader(file)
         text = ""
         for page in pdf_reader.pages:
             text += page.extract_text() + "\n"
         return text.strip()
     except Exception as e:
-        st.error(f"Error reading PDF: {str(e)}")
+        st.error("Error reading PDF file. Please ensure it's a valid PDF.")
         return ""
 
 def main():
@@ -65,6 +81,11 @@ def main():
     
     # Chat input
     if prompt := st.chat_input("Type your message here..."):
+        # Validate input length
+        if len(prompt) > MAX_INPUT_LENGTH:
+            st.error(f"Input too long. Maximum length is {MAX_INPUT_LENGTH} characters.")
+            prompt = prompt[:MAX_INPUT_LENGTH]
+        
         # Add PDF context if available
         if pdf_text:
             prompt = f"Document content:\n{pdf_text}\n\nUser question: {prompt}"
@@ -108,10 +129,12 @@ def main():
                 
                 message_placeholder.markdown(full_response)
                 
-            except Exception as e:
-                error_message = f"Error: {str(e)}"
-                st.error(error_message)
+            except ValueError as e:
+                st.error(str(e))
                 full_response = "I'm sorry, I encountered an error. Please check your API key and try again."
+            except Exception as e:
+                st.error("An error occurred while processing your request. Please try again.")
+                full_response = "I'm sorry, I encountered an error. Please try again."
         
             # Add assistant response to chat history
             st.session_state.messages.append({"role": "assistant", "content": full_response})
